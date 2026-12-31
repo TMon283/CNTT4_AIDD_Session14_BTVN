@@ -26,8 +26,7 @@ function createLegacyDatabase(path) {
   db.close();
 }
 
-before(async () => {
-  createLegacyDatabase(join(tempDir, 'test.db'));
+async function startServer() {
   server = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url))], {
     env: {...process.env, PORT, DB_PATH: join(tempDir, 'test.db')},
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -36,13 +35,24 @@ before(async () => {
     once(server.stdout, 'data'),
     once(server, 'exit').then(() => { throw new Error('Server did not start'); }),
   ]);
+}
+
+async function stopServer() {
+  if (server.exitCode !== null) return;
+  server.kill();
+  await once(server, 'exit');
+}
+
+before(async () => {
+  createLegacyDatabase(join(tempDir, 'test.db'));
+  await startServer();
+  // start again: the upgraded database must still open
+  await stopServer();
+  await startServer();
 });
 
 after(async () => {
-  if (server.exitCode === null) {
-    server.kill();
-    await once(server, 'exit');
-  }
+  await stopServer();
   rmSync(tempDir, {recursive: true, force: true});
 });
 
@@ -61,6 +71,7 @@ for (const [service, weight, total] of [
   ['wash_dry', 5, 90000],
   ['wash_iron', 5, 135000],
   ['wash_dry', 7, 126000],
+  ['wash', 1.0001, 15002],
 ]) {
   test(`${weight} kg ${service} costs ${total}`, async () => {
     assert.equal((await createOrder({service, weight})).total, total);
